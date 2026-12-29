@@ -33,7 +33,7 @@ test('创建、更新与统计使用资源接口并保留鉴权', async () => {
     ['http://127.0.0.1:8080/api/v1/workouts/workout-id', 'PUT'],
     ['http://127.0.0.1:8080/api/v1/workouts/workout-id/stat', 'GET'],
   ])
-  assert.deepEqual(calls[2].data, { status: 2 })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[2].data)), { status: 2 })
   for (const call of calls.slice(1)) {
     assert.equal(call.header.Authorization, 'Bearer test-token')
   }
@@ -42,6 +42,36 @@ test('创建、更新与统计使用资源接口并保留鉴权', async () => {
 test('更新失败向调用方返回错误', async () => {
   const api = loadAPI((options) => options.success({ statusCode: 409, data: { code: 400002, message: '当前训练状态不允许此操作' } }))
   await assert.rejects(api.updateWorkout('workout-id', { status: 2 }), error => error.status === 409 && error.code === api.ErrorCode.WorkoutTerminal && error.message === '当前训练状态不允许此操作')
+})
+
+test('动作目录复用会话请求并传递筛选分页参数', async () => {
+  const calls = []
+  const api = loadAPI(options => {
+    calls.push(options)
+    options.success({ statusCode: 200, data: calls.length === 1
+      ? { user_id: 'user', access_token: 'catalog-token', refresh_token: 'refresh', token_type: 'Bearer', expires_in: 3600, refresh_expires_in: 2592000 }
+      : { items: [], total: 0, page: 2, limit: 10 } })
+  })
+  await api.developmentLogin()
+  const query = { keyword: '哑铃', body_part: 3, equipment: 2, page: 2, limit: 10 }
+  const result = await api.listExercises(query)
+  await api.getExercise('exercise-id')
+  assert.equal(calls[1].url, 'http://127.0.0.1:8080/api/v1/exercises')
+  assert.equal(calls[1].method, 'GET')
+  assert.deepEqual(calls[1].data, query)
+  assert.deepEqual(result.items, [])
+  assert.equal(calls[2].url, 'http://127.0.0.1:8080/api/v1/exercises/exercise-id')
+  for (const call of calls.slice(1)) assert.equal(call.header.Authorization, 'Bearer catalog-token')
+})
+
+test('未开放动作错误保留业务码和请求 ID，不触发刷新', async () => {
+  let calls = 0
+  const api = loadAPI(options => {
+    calls++
+    options.success({ statusCode: 404, data: { code: 500001, message: '动作不存在或未开放' }, header: { 'X-Request-ID': 'catalog-request' } })
+  })
+  await assert.rejects(api.getExercise('missing'), error => error.status === 404 && error.code === api.ErrorCode.ExerciseNotFound && error.requestId === 'catalog-request')
+  assert.equal(calls, 1)
 })
 
 test('统计失败可单独重试，不重新发送更新', async () => {
@@ -103,4 +133,49 @@ test('错误从响应头读取请求 ID，支持大小写和非 JSON 兜底', as
   }
   const offline = loadAPI(options => options.fail(new Error('offline')))
   await assert.rejects(offline.getProfile(), error => error.message === 'offline' && error.requestId === undefined)
+})
+
+test('训练浅层资源路径、数字枚举和删除响应保持统一契约', async () => {
+  const calls = []
+  const api = loadAPI(options => {
+    calls.push(options)
+    options.success({ statusCode: options.method === 'DELETE' ? 204 : 200, data: {} })
+  })
+  assert.deepEqual({ ...api.WorkoutStatus }, { Active: 1, Completed: 2, Discarded: 3 })
+  assert.deepEqual({ ...api.WorkoutSetStatus }, { Pending: 1, Running: 2, Completed: 3, Cancelled: 4 })
+  await api.listWorkouts({ status: api.WorkoutStatus.Active, page: 2, limit: 10 })
+  await api.getWorkout('workout')
+  await api.createWorkoutExercises('workout', ['exercise'])
+  await api.updateWorkoutExerciseOrder('workout', ['item'])
+  await api.createWorkoutSet('item', { client_request_id: 'request', target_reps: 12, weight_kg: '5.00' })
+  await api.updateWorkoutSet('set', { status: api.WorkoutSetStatus.Running })
+  await api.updateWorkoutSet('set', { status: api.WorkoutSetStatus.Completed, actual_reps: 12, weight_kg: '5.00', rpe: '8.0' })
+  await api.updateWorkoutSet('set', { status: api.WorkoutSetStatus.Cancelled })
+  await api.deleteWorkoutSet('set')
+  await api.deleteWorkoutExercise('item')
+  await api.getWorkoutStatistics('30d')
+  const prefix = 'http://127.0.0.1:8080/api/v1'
+  assert.deepEqual(calls.map(({ method, url }) => [method, url.slice(prefix.length)]), [
+    ['GET', '/workouts'], ['GET', '/workouts/workout'],
+    ['POST', '/workouts/workout/exercises'], ['PUT', '/workouts/workout/exercises/order'],
+    ['POST', '/workout-exercises/item/sets'],
+    ['PUT', '/workout-sets/set'], ['PUT', '/workout-sets/set'], ['PUT', '/workout-sets/set'],
+    ['DELETE', '/workout-sets/set'], ['DELETE', '/workout-exercises/item'],
+    ['GET', '/workout-statistics'],
+  ])
+  assert.deepEqual(calls[0].data, { status: 1, page: 2, limit: 10 })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[2].data)), { exercise_ids: ['exercise'] })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[3].data)), { workout_exercise_ids: ['item'] })
+  assert.deepEqual(calls[5].data, { status: 2 })
+  assert.deepEqual(calls[6].data, { status: 3, actual_reps: 12, weight_kg: '5.00', rpe: '8.0' })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[10].data)), { range: '30d' })
+})
+
+test('训练操作错误保留专用业务码且不会重放网络失败的写入', async () => {
+  const api = loadAPI(options => options.success({ statusCode: 409, data: { code: 400003, message: '已有进行中的训练' } }))
+  await assert.rejects(api.createWorkout(), error => error.code === api.ErrorCode.ActiveWorkoutExists)
+  let calls = 0
+  const failed = loadAPI(options => { calls++; options.fail(new Error('network unavailable')) })
+  await assert.rejects(failed.updateWorkoutSet('set', { status: 3, actual_reps: 12, weight_kg: '0' }), /network unavailable/)
+  assert.equal(calls, 1)
 })

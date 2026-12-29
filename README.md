@@ -1,6 +1,6 @@
 # Stronger 小程序
 
-Vue 3 + TypeScript + uni-app，使用 pnpm。本次提供微信／开发登录、会话刷新与退出、身体档案的 API 封装，页面仍为原空训练演示，尚未接入微信入口或档案表单。
+Vue 3 + TypeScript + uni-app，使用 pnpm。提供认证、身体档案、动作目录、训练场次／动作／组次及历史趋势的 API 封装。WorkoutStatus 与 WorkoutSetStatus 使用对应服务端的数字枚举，组次状态统一通过 updateWorkoutSet 更新；页面仍为原空训练演示，尚未接入完整训练交互。
 
 ```bash
 pnpm install

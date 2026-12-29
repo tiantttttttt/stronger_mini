@@ -1,10 +1,80 @@
 const apiBaseURL = 'http://127.0.0.1:8080/api/v1'
 
+export interface PageMeta {
+  total: number
+  page: number
+  limit: number
+}
+
+export interface ExerciseQuery {
+  keyword?: string
+  body_part?: number
+  equipment?: number
+  page?: number
+  limit?: number
+}
+
+export interface Exercise {
+  id: string
+  code: string
+  name_zh: string
+  name_en: string
+  body_part: number
+  equipment: number
+  difficulty: number
+  movement_mode: 1 | 2
+  counting_mode: 1 | 2 | 3
+  default_reps: number | null
+  default_hold_seconds: number | null
+  external_load_multiplier: number
+}
+
+export interface ExerciseList extends PageMeta {
+  items: Exercise[]
+}
+
+export interface ExerciseMuscle {
+  id: string
+  name_zh: string
+  body_region: string
+  functional_summary: string
+  source_url: string
+  role: 1 | 2 | 3
+  display_order: number
+}
+
+export interface ExerciseDetail extends Exercise {
+  default_phase_plan: { cue: string; seconds: number }[]
+  start_position: string
+  steps: string[]
+  breathing_cue: string | null
+  key_cues: string[]
+  common_mistakes: string[]
+  contraindication_note: string | null
+  source_refs: string[]
+  muscles: ExerciseMuscle[]
+}
+
+export const WorkoutStatus = { Active: 1, Completed: 2, Discarded: 3 } as const
+export type WorkoutStatus = typeof WorkoutStatus[keyof typeof WorkoutStatus]
+export const WorkoutSetStatus = { Pending: 1, Running: 2, Completed: 3, Cancelled: 4 } as const
+export type WorkoutSetStatus = typeof WorkoutSetStatus[keyof typeof WorkoutSetStatus]
+
 export interface WorkoutRecord {
   id: string
-  status: number
+  status: WorkoutStatus
   started_at: string
   completed_at?: string
+  discarded_at?: string
+}
+
+export interface PrimaryMuscle {
+  code: string
+  name_zh: string
+}
+
+export interface MuscleStat extends PrimaryMuscle {
+  completed_set_count: number
 }
 
 export interface WorkoutStat extends WorkoutRecord {
@@ -13,10 +83,90 @@ export interface WorkoutStat extends WorkoutRecord {
   completed_set_count?: number
   total_reps?: number
   total_volume_kg?: string
+  average_rpe: string | null
+  primary_muscles: MuscleStat[]
+}
+
+export interface WorkoutQuery {
+  status?: WorkoutStatus
+  page?: number
+  limit?: number
+}
+
+export interface WorkoutList extends PageMeta {
+  items: WorkoutStat[]
+}
+
+export interface WorkoutDetail extends WorkoutStat {
+  exercises: WorkoutExercise[]
+}
+
+export interface WorkoutExercise {
+  id: string
+  workout_id: string
+  exercise_id: string
+  exercise_order: number
+  exercise_code_snapshot: string
+  exercise_name_zh_snapshot: string
+  exercise_name_en_snapshot: string
+  movement_mode_snapshot: 1 | 2
+  counting_mode_snapshot: 1 | 2 | 3
+  external_load_multiplier_snapshot: number
+  primary_muscles_snapshot: PrimaryMuscle[]
+  sets: WorkoutSet[]
+}
+
+export interface WorkoutSet {
+  id: string
+  workout_exercise_id: string
+  set_order: number
+  target_reps: number | null
+  target_hold_seconds: number | null
+  actual_reps: number | null
+  actual_hold_seconds: number | null
+  weight_kg: string
+  rpe: string | null
+  status: WorkoutSetStatus
+  phase_plan_snapshot: { cue: string; seconds: number }[]
+  started_at: string | null
+  ended_at: string | null
+  actual_duration_seconds: number | null
+  client_request_id: string
 }
 
 export interface UpdateWorkout {
-  status: 2 // 当前仅支持完成训练。
+  status: typeof WorkoutStatus.Completed | typeof WorkoutStatus.Discarded
+}
+
+type TargetValue = { target_reps: number; target_hold_seconds?: never } |
+  { target_hold_seconds: number; target_reps?: never }
+type ActualValue = { actual_reps: number; actual_hold_seconds?: never } |
+  { actual_hold_seconds: number; actual_reps?: never }
+
+// 仅携带请求 ID 可重试已有创建；实际新增仍由服务端校验目标和重量。
+export type CreateWorkoutSet = { client_request_id: string } & Partial<TargetValue & { weight_kg: string }>
+export type UpdateWorkoutSet =
+  ({ status: typeof WorkoutSetStatus.Pending; weight_kg: string } & TargetValue) |
+  { status: typeof WorkoutSetStatus.Running } |
+  ({ status: typeof WorkoutSetStatus.Completed; weight_kg: string; rpe?: string | null } & ActualValue) |
+  { status: typeof WorkoutSetStatus.Cancelled }
+
+export interface WorkoutDayStat {
+  date: string
+  workout_count: number
+  duration_seconds: number
+  completed_set_count: number
+  total_volume_kg: string
+}
+
+export interface WorkoutStatistics {
+  range: '7d' | '30d'
+  workout_count: number
+  duration_seconds: number
+  completed_set_count: number
+  total_volume_kg: string
+  daily: WorkoutDayStat[]
+  primary_muscles: MuscleStat[]
 }
 
 export interface LoginSession {
@@ -107,6 +257,11 @@ export const ErrorCode = {
   ProfileIncomplete: 300002,
   WorkoutNotFound: 400001,
   WorkoutTerminal: 400002,
+  ActiveWorkoutExists: 400003,
+  WorkoutExerciseNotFound: 400004,
+  WorkoutSetNotFound: 400005,
+  WorkoutSetConflict: 400006,
+  ExerciseNotFound: 500001,
 } as const
 
 export class APIError extends Error {
@@ -307,6 +462,14 @@ export function getProfile(): Promise<Profile> {
   return request({ url: '/profile', method: 'GET' })
 }
 
+export function listExercises(data: ExerciseQuery = {}): Promise<ExerciseList> {
+  return request({ url: '/exercises', method: 'GET', data })
+}
+
+export function getExercise(exerciseID: string): Promise<ExerciseDetail> {
+  return request({ url: `/exercises/${encodeURIComponent(exerciseID)}`, method: 'GET' })
+}
+
 export function updateProfile(data: UpdateProfile): Promise<Profile> {
   return request({ url: '/profile', method: 'PUT', data })
 }
@@ -316,9 +479,45 @@ export function createWorkout(): Promise<WorkoutRecord> {
 }
 
 export function updateWorkout(workoutID: string, data: UpdateWorkout): Promise<WorkoutRecord> {
-  return request({ url: `/workouts/${workoutID}`, method: 'PUT', data })
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}`, method: 'PUT', data })
 }
 
 export function getWorkoutStat(workoutID: string): Promise<WorkoutStat> {
-  return request({ url: `/workouts/${workoutID}/stat`, method: 'GET' })
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}/stat`, method: 'GET' })
+}
+
+export function listWorkouts(data: WorkoutQuery = {}): Promise<WorkoutList> {
+  return request({ url: '/workouts', method: 'GET', data })
+}
+
+export function getWorkout(workoutID: string): Promise<WorkoutDetail> {
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}`, method: 'GET' })
+}
+
+export function createWorkoutExercises(workoutID: string, exerciseIDs: string[]): Promise<{ items: WorkoutExercise[] }> {
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}/exercises`, method: 'POST', data: { exercise_ids: exerciseIDs } })
+}
+
+export function updateWorkoutExerciseOrder(workoutID: string, workoutExerciseIDs: string[]): Promise<{ items: WorkoutExercise[] }> {
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}/exercises/order`, method: 'PUT', data: { workout_exercise_ids: workoutExerciseIDs } })
+}
+
+export function deleteWorkoutExercise(workoutExerciseID: string): Promise<void> {
+  return request({ url: `/workout-exercises/${encodeURIComponent(workoutExerciseID)}`, method: 'DELETE' })
+}
+
+export function createWorkoutSet(workoutExerciseID: string, data: CreateWorkoutSet): Promise<WorkoutSet> {
+  return request({ url: `/workout-exercises/${encodeURIComponent(workoutExerciseID)}/sets`, method: 'POST', data })
+}
+
+export function updateWorkoutSet(setID: string, data: UpdateWorkoutSet): Promise<WorkoutSet> {
+  return request({ url: `/workout-sets/${encodeURIComponent(setID)}`, method: 'PUT', data })
+}
+
+export function deleteWorkoutSet(setID: string): Promise<void> {
+  return request({ url: `/workout-sets/${encodeURIComponent(setID)}`, method: 'DELETE' })
+}
+
+export function getWorkoutStatistics(range: '7d' | '30d'): Promise<WorkoutStatistics> {
+  return request({ url: '/workout-statistics', method: 'GET', data: { range } })
 }
