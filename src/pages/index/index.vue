@@ -1,111 +1,357 @@
 <template>
-  <view class="content">
-    <view class="text-area">
-      <text class="title">{{ title }}</text>
+  <view class="theme dashboard" :class="activeTheme.id">
+    <view class="content">
+      <view class="brand" :style="bar">
+        <image src="/static/icons/brand.svg" mode="aspectFit" />
+        <text class="wordmark">Stronger</text>
+      </view>
+
+      <view v-if="tab === 'home'">
+        <view class="line welcome">
+          <view class="greeting">
+            <text class="title">{{ greeting }}</text>
+            <image v-if="now.getHours() >= 6 && now.getHours() < 18" src="/static/icons/sun.svg" />
+          </view>
+          <button class="change" @click="openThemes">换主题</button>
+        </view>
+        <image class="art" :src="art" mode="aspectFit" :aria-label="activeTheme.name" />
+        <button class="primary start" :loading="busy" :disabled="busy" @click="confirmDemo">
+          {{ busy ? '训练记录中' : '开始训练' }} <text v-if="!busy" class="go">→</text>
+        </button>
+        <view v-if="message" class="notice">{{ message }}</view>
+        <view v-if="summary" class="panel record">
+          <view class="line">
+            <text class="record-name">训练完成</text>
+            <text>{{ duration(summary) }} · {{ summary.completed_set_count }} 组</text>
+          </view>
+          <view>{{ summary.completed_exercise_count }} 个动作 · {{ summary.total_reps }} 次 · 负重训练量 {{ summary.total_volume_kg }} kg</view>
+          <view class="muted">训练 ID：{{ summary.id }}</view>
+        </view>
+        <view class="panel week">
+          <view class="line">
+            <text class="heading">本周足迹</text>
+            <button v-if="data.statsState === 'error'" class="change" @click="loadStatistics">统计读取失败，重试</button>
+            <text v-else-if="data.statsState === 'loading'" class="muted">正在读取…</text>
+            <text v-else class="week-total">{{ weeklyCount }} 次训练 · {{ weeklyMinutes }} 分钟</text>
+          </view>
+          <view class="line days">
+            <view v-for="day in week" :key="day.date" class="day" :class="{today: day.today, trained: day.done}">
+              <text>{{ day.label }}</text>
+              <view class="paw"><view /><view /><view /><view /><view /></view>
+            </view>
+          </view>
+        </view>
+        <button class="line panel recent" @click="switchTab('history')">
+          <image src="/static/icons/exercises.svg" class="bell" />
+          <view class="recent-label">
+            <view>最近一次</view>
+            <view v-if="latest" class="muted">{{ shortDate(latest.completed_at) }}</view>
+          </view>
+          <text v-if="latest" class="muted">{{ duration(latest) }} · {{ latest.completed_set_count }} 组</text>
+          <text v-else-if="data.historyState === 'loading'" class="muted">正在读取…</text>
+          <text v-else class="muted">{{ data.historyState === 'error' ? '查看记录' : '暂无训练记录' }}</text>
+          <view class="arrow" />
+        </button>
+      </view>
+
+      <view v-else-if="tab === 'me'">
+        <view class="title">我的</view>
+        <view class="companion">
+          <image :src="lift" mode="aspectFill" />
+          <view class="heading">{{ activeTheme.name }}</view>
+          <view class="muted">我的训练搭档</view>
+        </view>
+        <button class="panel line recent" @click="openThemes">
+          <text class="recent-label">主题设置</text>
+          <text class="muted">{{ activeTheme.style }}</text>
+          <view class="arrow" />
+        </button>
+      </view>
+
+      <view v-else>
+        <view class="title">{{ tab === 'history' ? '训练记录' : '动作库' }}</view>
+        <view v-if="!signedIn" class="panel empty">
+          <text>{{ busy ? '正在登录…' : '请登录后查看' }}</text>
+        </view>
+        <view v-else-if="listState !== 'ready'" class="panel empty">
+          <text>{{ listState === 'loading' ? '正在读取…' : '暂时无法读取，请稍后重试' }}</text>
+          <button v-if="listState === 'error'" class="change" @click="tab === 'history' ? loadHistory() : loadExercises()">重试</button>
+        </view>
+        <view v-else-if="tab === 'history' && data.history.length">
+          <view v-for="item in data.history" :key="item.id" class="panel record">
+            <view class="line">
+              <text class="record-name">{{ shortDate(item.completed_at) }}</text>
+              <text>{{ duration(item) }} · {{ item.completed_set_count }} 组</text>
+            </view>
+            <view class="muted">{{ item.completed_exercise_count }} 个动作 · {{ item.total_reps }} 次 · 负重训练量 {{ item.total_volume_kg }} kg</view>
+          </view>
+        </view>
+        <view v-else-if="tab === 'exercises' && data.exercises.length">
+          <view v-for="item in data.exercises" :key="item.id" class="panel line record">
+            <text class="record-name">{{ item.name_zh }}</text>
+            <text class="muted">{{ item.counting_mode === 3 ? item.default_hold_seconds + ' 秒' : (item.counting_mode === 2 ? '每侧 ' : '') + item.default_reps + ' 次' }}</text>
+          </view>
+        </view>
+        <view v-else class="panel empty">
+          <image :src="lift" mode="aspectFit" />
+          <view class="heading">{{ tab === 'history' ? '暂无训练记录' : '暂无可用动作' }}</view>
+          <text class="muted">{{ tab === 'history' ? '完成训练后，在这里回顾每一次进步' : '这里只展示已审核并启用的动作' }}</text>
+        </view>
+      </view>
     </view>
-    <text class="subtitle">最短训练闭环</text>
-    <button class="primary-button" :loading="busy" @click="runEmptyWorkoutFlow">
-      开始空训练并完成
-    </button>
-    <text class="status">{{ status }}</text>
-    <view v-if="summary" class="summary">
-      <text>训练 ID：{{ summary.id }}</text>
-      <text>状态：{{ summary.status }}</text>
-      <text>时长：{{ summary.duration_seconds ?? 0 }} 秒</text>
-      <text>动作：{{ summary.completed_exercise_count ?? 0 }}</text>
-      <text>组数：{{ summary.completed_set_count ?? 0 }}</text>
-      <text>总次数：{{ summary.total_reps ?? 0 }}</text>
-      <text>负重训练量：{{ summary.total_volume_kg ?? '0.00' }} kg</text>
+
+    <view class="tabbar">
+      <button v-for="item in tabs" :key="item.id" class="tab" :class="{ active: item.id === tab }"
+        @click="switchTab(item.id)">
+        <image :src="'/static/icons/' + item.id + '.svg'" mode="aspectFit" />
+        <text>{{ item.name }}</text>
+      </button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import {
-  updateWorkout,
-  developmentLogin,
-  getWorkoutStat,
-  createWorkout,
-  type WorkoutStat,
+  updateWorkout, developmentLogin, getWorkoutStat, createWorkout, getWorkoutStatistics,
+  getProfile, hasSession, listExercises, listWorkouts, WorkoutStatus, type Exercise, type WorkoutStat, type WorkoutDayStat,
 } from '../../api'
+import { weekDates, workoutCalendar } from '../../workoutDate'
+import { activeTheme } from '../../themes'
+import { navigationStyle } from '../../navigation'
 
-const title = ref('Stronger Your Body')
-const status = ref('等待开始')
+const bar = navigationStyle()
+const tabs = [
+  { id: 'home', name: '首页' }, { id: 'exercises', name: '动作库' },
+  { id: 'history', name: '记录' }, { id: 'me', name: '我的' },
+] as const
+type Tab = typeof tabs[number]['id']
+const tab = ref<Tab>('home')
+const art = computed(() => '/static/themes/' + activeTheme.value.id + '.jpg')
+const lift = computed(() => '/static/themes/' + activeTheme.value.id + '-lift.jpg')
+const now = ref(new Date())
 const busy = ref(false)
-const summary = ref<WorkoutStat>()
+const message = ref('')
+const signedIn = computed(hasSession)
+type LoadState = 'ready' | 'loading' | 'error'
+function emptyDashboard() {
+  return {
+    summary: undefined as WorkoutStat | undefined,
+    history: [] as WorkoutStat[], historyState: 'ready' as LoadState,
+    exercises: [] as Exercise[], exerciseState: 'ready' as LoadState,
+    daily: [] as WorkoutDayStat[], statsState: 'ready' as LoadState,
+    calendar: undefined as ReturnType<typeof workoutCalendar> | undefined,
+  }
+}
+const data = ref(emptyDashboard())
+const summary = computed(() => data.value.summary)
+const latest = computed(() => data.value.history[0])
+const listState = computed(() => tab.value === 'history' ? data.value.historyState : data.value.exerciseState)
+
+// 每个请求只写入发起时的页面数据，切换账号后旧请求不会覆盖新状态。
+watch(signedIn, loggedIn => {
+  if (loggedIn) return
+  data.value = emptyDashboard()
+  if (!busy.value) message.value = '请重新登录'
+}, { flush: 'sync' })
+
+const greeting = computed(() => {
+  const hour = now.value.getHours()
+  return hour < 6 ? '夜深了，早点休息' : hour < 12 ? '早上好，练一练' : hour < 18 ? '下午好，练一练' : '晚上好，练一练'
+})
+
+const defaultCalendar = workoutCalendar('Asia/Shanghai')
+const week = computed(() => {
+  const calendar = data.value.calendar ?? defaultCalendar
+  return weekDates(calendar(now.value)).map(day => {
+    const stats = data.value.daily.find(item => item.date === day.date)
+    return { ...day, done: !!stats?.workout_count, stats }
+  })
+})
+const weeklyCount = computed(() => week.value.reduce((sum, day) => sum + (day.stats?.workout_count ?? 0), 0))
+const weeklyMinutes = computed(() => Math.round(week.value.reduce((sum, day) => sum + (day.stats?.duration_seconds ?? 0), 0) / 60))
+
+function shortDate(value?: string) {
+  if (!value) return ''
+  if (!data.value.calendar) return data.value.statsState === 'loading' ? '日期加载中…' : '日期暂不可用'
+  const [, month, day] = data.value.calendar(new Date(value)).split('-')
+  return Number(month) + '月' + Number(day) + '日'
+}
+
+function duration(item: WorkoutStat) {
+  const seconds = item.duration_seconds ?? 0
+  return seconds < 60 ? seconds + ' 秒' : Math.round(seconds / 60) + ' 分钟'
+}
+
+function openThemes() {
+  uni.navigateTo({ url: '/pages/themes/index' })
+}
+
+function switchTab(id: Tab) {
+  if (tab.value === id) return
+  tab.value = id
+  uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+  if (id === 'exercises' && !data.value.exercises.length) loadExercises()
+}
+
+async function loadExercises() {
+  const page = data.value
+  if (page.exerciseState === 'loading' || !signedIn.value) return
+  page.exerciseState = 'loading'
+  try {
+    page.exercises = (await listExercises({ limit: 100 })).items
+    page.exerciseState = 'ready'
+  } catch {
+    page.exerciseState = 'error'
+  }
+}
+
+async function loadHistory() {
+  const page = data.value
+  if (page.historyState === 'loading' || !signedIn.value) return
+  page.historyState = 'loading'
+  try {
+    page.history = (await listWorkouts({ status: WorkoutStatus.Completed })).items
+    page.historyState = 'ready'
+  } catch {
+    page.historyState = 'error'
+  }
+}
+
+async function loadStatistics() {
+  const page = data.value
+  if (page.statsState === 'loading' || !signedIn.value) return
+  page.statsState = 'loading'
+  try {
+    if (!page.calendar) {
+      const profile = await getProfile()
+      if (page !== data.value) return
+      page.calendar = workoutCalendar(profile.timezone || 'Asia/Shanghai')
+    }
+    page.daily = (await getWorkoutStatistics('7d')).daily
+    page.statsState = 'ready'
+  } catch {
+    page.statsState = 'error'
+  }
+}
+
+onShow(() => {
+  now.value = new Date()
+})
+
+function confirmDemo() {
+  if (busy.value) return
+  uni.showModal({
+    title: '空训练演示',
+    content: '将切换到开发账号，创建并立即完成一次空训练。',
+    confirmText: '开始演示',
+    success: result => { if (result.confirm) runEmptyWorkoutFlow() },
+  })
+}
 
 async function runEmptyWorkoutFlow() {
+  if (busy.value) return
   busy.value = true
-  summary.value = undefined
+  message.value = ''
   try {
-    status.value = '正在进行开发测试登录…'
     await developmentLogin()
-    status.value = '正在开始训练…'
+    const page = data.value
+    if (tab.value === 'exercises') loadExercises()
     const workout = await createWorkout()
-    status.value = '正在完成训练…'
-    await updateWorkout(workout.id, { status: 2 })
-    status.value = '正在读取冻结总结…'
-    summary.value = await getWorkoutStat(workout.id)
-    status.value = '闭环完成'
+    await updateWorkout(workout.id, { status: WorkoutStatus.Completed })
+    now.value = new Date()
+    loadHistory()
+    loadStatistics()
+    try {
+      page.summary = await getWorkoutStat(workout.id)
+    } catch {
+      message.value = signedIn.value ? '训练已完成，暂时无法读取总结' : '请重新登录'
+    }
   } catch (error) {
-    status.value = error instanceof Error ? error.message : String(error)
+    message.value = error instanceof Error ? error.message : '请求失败，请稍后重试'
   } finally {
     busy.value = false
   }
 }
+
+loadHistory()
+loadStatistics()
 </script>
 
 <style>
-.content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.text-area {
-  margin-top: 240rpx;
-  display: flex;
-  justify-content: center;
-}
-
-.title {
-  font-size: 36rpx;
-  color: #1f2937;
+.dashboard { padding: 0 36rpx calc(168rpx + env(safe-area-inset-bottom)); }
+.dashboard .content { max-width: 560px; margin: 0 auto; }
+.brand, .greeting { display: flex; align-items: center; gap: 14rpx; }
+.brand { margin-bottom: 36rpx; }
+.brand image { width: 76rpx; height: 68rpx; }
+.wordmark { font-size: 47rpx; font-weight: 900; letter-spacing: -1.8rpx; }
+.welcome { margin-bottom: 24rpx; }
+.dashboard .title { font-size: 48rpx; line-height: 1.35; font-weight: var(--weight); }
+.greeting image { width: 54rpx; height: 54rpx; }
+.dashboard .change {
+  font-size: 25rpx;
   font-weight: 600;
+  padding: 11rpx 22rpx;
+  border-radius: 50rpx;
+  color: var(--green);
+  background: var(--soft);
+  border: var(--border);
 }
-
-.subtitle {
-  margin-top: 24rpx;
-  margin-bottom: 48rpx;
-  color: #6b7280;
-  font-size: 28rpx;
+.dashboard .start { margin: 24rpx 0 0; }
+.start .go { font-size: 49rpx; line-height: 1; }
+.notice { text-align: center; color: var(--muted); margin-top: 18rpx; font-size: 26rpx; }
+.dashboard .week { margin-top: 36rpx; }
+.week-total { font-size: 26rpx; font-weight: 600; }
+.days { margin-top: 26rpx; }
+.day {
+  width: 74rpx; padding: 9rpx 0 14rpx; border-radius: 20rpx;
+  display: flex; flex-direction: column; gap: 12rpx; align-items: center; font-size: 25rpx;
 }
-
-button {
-  width: 560rpx;
+.today { background: var(--paper); font-weight: bold; }
+.paw { position: relative; width: 42rpx; height: 40rpx; opacity: .23; }
+.trained .paw { color: var(--accent); opacity: 1; }
+.paw view { position: absolute; width: 9rpx; height: 13rpx; border-radius: 50%; background: currentColor; }
+.paw view:nth-child(1) { left: 0; top: 10rpx; transform: rotate(-24deg); }
+.paw view:nth-child(2) { left: 10rpx; top: 1rpx; }
+.paw view:nth-child(3) { right: 10rpx; top: 1rpx; }
+.paw view:nth-child(4) { right: 0; top: 10rpx; transform: rotate(24deg); }
+.paw view:nth-child(5) { bottom: 0; left: 7rpx; width: 28rpx; height: 21rpx; border-radius: 55% 55% 42% 42%; }
+.comic .day { border: 2rpx solid var(--ink); border-radius: 10rpx; }
+.dashboard .recent { gap: 22rpx; margin-top: 22rpx; background: var(--pale); text-align: left; }
+.bell { width: 56rpx; height: 56rpx; transform: rotate(-24deg); }
+.recent-label { flex: 1; font-size: 31rpx; font-weight: 700; }
+.companion, .record, .empty { margin-top: 28rpx; }
+.dashboard .companion { padding: 32rpx 0 52rpx; text-align: center; }
+.companion image { width: 340rpx; height: 340rpx; border-radius: 50%; border: var(--border); }
+.companion .heading { margin: 16rpx 0 4rpx; font-size: 46rpx; }
+.record-name { font-weight: 700; font-size: 32rpx; }
+.record .muted { margin-top: 10rpx; }
+.dashboard .empty { padding: 50rpx 22rpx; display: flex; flex-direction: column; align-items: center; gap: 16rpx; }
+.empty image { width: 286rpx; height: 286rpx; border-radius: 50%; }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; justify-content: space-around;
+  padding: 10rpx 12rpx calc(10rpx + env(safe-area-inset-bottom));
+  background: var(--paper); border-top: 2rpx solid var(--line);
 }
-
-.primary-button {
-  color: #ffffff;
-  background: #2563eb;
+.tabbar .tab {
+  display: flex; flex-direction: column; align-items: center;
+  width: 22%; padding: 8rpx 0; gap: 2rpx;
+  font-size: 23rpx; color: var(--muted); border-radius: var(--button-radius);
 }
-
-.status {
-  margin-top: 32rpx;
-  color: #4b5563;
+.tab image { width: 46rpx; height: 46rpx; opacity: .62; }
+.tabbar .active { color: var(--ink); font-weight: 700; background: var(--soft); }
+.active image { opacity: 1; }
+@media (max-height: 680px) {
+  .brand, .welcome { margin-bottom: 14rpx; }
+  .dashboard .week, .dashboard .recent, .days { margin-top: 16rpx; }
+  .dashboard .week, .dashboard .recent { padding: 18rpx 24rpx; }
 }
-
-.summary {
-  width: 560rpx;
-  margin-top: 32rpx;
-  padding: 32rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 12rpx;
-  border-radius: 20rpx;
-  background: #f3f4f6;
-  color: #111827;
+@media (min-height: 800px) {
+  .brand { margin-bottom: 50rpx; }
+  .dashboard .week, .dashboard .recent { padding: 36rpx 28rpx; }
+  .dashboard .title { font-size: 52rpx; }
+  .dashboard .start { min-height: 116rpx; font-size: 40rpx; }
 }
 </style>
