@@ -1,3 +1,5 @@
+import { shallowRef } from 'vue'
+
 const apiBaseURL = 'http://127.0.0.1:8080/api/v1'
 
 export interface PageMeta {
@@ -208,7 +210,7 @@ export interface UpdateProfile {
 const storageKey = 'stronger.session'
 const requestTimeout = 10000
 let generation = 0
-let session = restoreSession()
+const session = shallowRef(restoreSession())
 let authTail: Promise<void> = Promise.resolve()
 let loginFlight: { generation: number; kind: string; promise: Promise<LoginSession> } | undefined
 let refreshFlight: { generation: number; promise: Promise<LoginSession> } | undefined
@@ -232,11 +234,12 @@ function restoreSession(): LoginSession | undefined {
 function saveSession(value: LoginSession): void {
   if (!validSession(value)) throw new Error('invalid login response')
   uni.setStorageSync(storageKey, value)
-  session = value
+  session.value = value
 }
 
 function clearSession(): void {
-  session = undefined
+  generation++
+  session.value = undefined
   uni.removeStorageSync(storageKey)
 }
 
@@ -341,9 +344,8 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 
 // 先切换代次并清除本地状态；服务端撤销仍使用该代次捕获的凭证。
 function leaveSession(): () => Promise<void> {
-  const previous = session
+  const previous = session.value
   const refreshing = refreshFlight?.generation === generation ? refreshFlight.promise : undefined
-  generation++
   clearSession()
   return async () => {
     let credential = previous?.refresh_token
@@ -410,16 +412,28 @@ export async function developmentLogin(): Promise<void> {
 
 function refreshCurrent(): Promise<LoginSession> {
   if (refreshFlight?.generation === generation) return refreshFlight.promise
-  if (!session) return Promise.reject(new Error('not logged in'))
+  if (!session.value) return Promise.reject(new Error('not logged in'))
   const current = generation
-  const promise = send<LoginSession>({ url: '/auth/refresh', method: 'POST', data: { refresh_token: session.refresh_token } }, undefined, discardLate)
+  const promise = send<LoginSession>({ url: '/auth/refresh', method: 'POST', data: { refresh_token: session.value.refresh_token } }, undefined, discardLate)
     .then(result => {
       if (current === generation) {
-        try { saveSession(result) } catch (error) { discardLate(result); throw error }
+        try {
+          saveSession(result)
+        } catch (error) {
+          // 轮换成功后旧凭证已作废，不能再用它重试。
+          discardLate(result)
+          clearSession()
+          throw error
+        }
       }
       return result
     }).catch(error => {
-      if (current === generation) { generation++; clearSession() }
+      if (current === generation && error instanceof APIError && (
+        (error.status === 401 && error.code === ErrorCode.RefreshToken) ||
+        (error.status === 403 && error.code === ErrorCode.UserDisabled)
+      )) {
+        clearSession()
+      }
       throw error
     })
   const flight = { generation: current, promise }
@@ -441,21 +455,25 @@ export function logout(): Promise<void> {
 
 async function request<T>(options: UniApp.RequestOptions): Promise<T> {
   const current = generation
-  const token = session?.access_token
+  const token = session.value?.access_token
   try {
     const result = await send<T>(options, token)
     if (current !== generation) throw new Error('session changed')
     return result
   } catch (error) {
     if (current !== generation) throw new Error('session changed')
-    if (!(error instanceof APIError) || error.status !== 401 || error.code !== ErrorCode.Unauthorized || !session) throw error
+    if (!(error instanceof APIError) || error.status !== 401 || error.code !== ErrorCode.Unauthorized || !session.value) throw error
     // 较晚返回的旧令牌 401 直接使用已更新的凭证，避免再次轮换。
-    if (session.access_token === token) await refreshCurrent()
+    if (session.value.access_token === token) await refreshCurrent()
     if (current !== generation) throw new Error('session changed')
-    const result = await send<T>(options, session?.access_token)
+    const result = await send<T>(options, session.value?.access_token)
     if (current !== generation) throw new Error('session changed')
     return result
   }
+}
+
+export function hasSession(): boolean {
+  return !!session.value
 }
 
 export function getProfile(): Promise<Profile> {

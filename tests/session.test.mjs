@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as vue from 'vue'
 
 const source = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } })
@@ -11,7 +12,7 @@ function fixture(saved) {
   let storage = saved, nextTimer = 0
   const calls = [], logins = [], timers = new Map(), exports = {}
   vm.runInNewContext(outputText, {
-    exports,
+    exports, require: () => vue,
     setTimeout: fn => { const id = ++nextTimer; timers.set(id, fn); return id },
     clearTimeout: id => timers.delete(id),
     uni: {
@@ -83,10 +84,46 @@ test('刷新超时退出清理本地，迟到新凭证只撤销', async () => {
   f.reply(3, 204, ''); await flush(); assert.equal(f.saved(), undefined)
 })
 
-test('刷新失败只清理对应会话，不重放业务请求', async () => {
+test('刷新凭证失效只清理对应会话，不重放业务请求', async () => {
   const f = fixture(credentials()), read = outcome(f.api.getProfile())
   f.reply(0, 401, { code: 100002, message: '请重新登录' }); await flush(); f.reply(1, 401, { code: 200002, message: '登录会话已失效，请重新登录' })
   assert.equal((await read).error.status, 401); assert.equal(f.saved(), undefined); assert.equal(f.calls.length, 2)
+})
+
+test('刷新确认禁用后通知页面退出，旧凭证不再可用', async () => {
+  const f = fixture(credentials())
+  const states = []
+  const stop = vue.watch(f.api.hasSession, value => states.push(value), { flush: 'sync' })
+  const refresh = outcome(f.api.refreshSession())
+  f.reply(0, 403, { code: 200003, message: '用户已禁用' })
+  assert.equal((await refresh).error.code, 200003)
+  assert.equal(f.saved(), undefined)
+  assert.deepEqual(states, [false])
+  stop()
+})
+
+test('断网、超时、服务异常或非契约刷新错误保留会话，可再次刷新', async () => {
+  for (const fail of [
+    f => f.fail(1), f => f.expire(),
+    f => f.reply(1, 500, { code: 100999 }),
+    f => f.reply(1, 401, { code: 100002 }),
+    f => f.reply(1, 500, { code: 200002 }),
+  ]) {
+    const saved = credentials()
+    const f = fixture(saved)
+    const read = outcome(f.api.getProfile())
+    f.reply(0, 401, { code: 100002 })
+    await flush()
+    fail(f)
+    assert.ok((await read).error)
+    assert.equal(f.calls.length, 2)
+    assert.equal(f.saved(), saved)
+    assert.equal(f.api.hasSession(), true)
+    const retry = f.api.refreshSession()
+    f.reply(2, 200, credentials('fresh'))
+    await retry
+    assert.equal(f.saved().refresh_token, 'fresh-refresh')
+  }
 })
 
 test('退出失败可见且保持本地退出', async () => {

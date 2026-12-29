@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as vue from 'vue'
 
 function loadAPI(respond) {
   const source = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8')
@@ -10,7 +11,7 @@ function loadAPI(respond) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const exports = {}
-  vm.runInNewContext(outputText, { exports, setTimeout, clearTimeout, uni: { request: respond, getStorageSync: () => undefined, setStorageSync: () => {}, removeStorageSync: () => {} } })
+  vm.runInNewContext(outputText, { exports, require: () => vue, setTimeout, clearTimeout, uni: { request: respond, getStorageSync: () => undefined, setStorageSync: () => {}, removeStorageSync: () => {} } })
   return exports
 }
 
