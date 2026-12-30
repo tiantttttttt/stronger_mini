@@ -1,0 +1,32 @@
+[
+  {
+    "name": "徒手基础",
+    "items": [
+      { "code": "bodyweight_squat", "count": 1, "target": 10 },
+      { "code": "standard_push_up", "count": 1, "target": 8 },
+      { "code": "prone_reverse_fly", "count": 1, "target": 10 },
+      { "code": "glute_bridge", "count": 1, "target": 12 },
+      { "code": "bird_dog", "count": 1, "target": 8 }
+    ]
+  },
+  {
+    "name": "哑铃与徒手全身",
+    "items": [
+      { "code": "bodyweight_squat", "count": 2, "target": 10 },
+      { "code": "dumbbell_floor_press", "count": 2, "target": 10 },
+      { "code": "one_arm_dumbbell_row", "count": 2, "target": 10 },
+      { "code": "dumbbell_romanian_deadlift", "count": 2, "target": 10 },
+      { "code": "forearm_plank", "count": 2, "target": 30 }
+    ]
+  },
+  {
+    "name": "弹力带入门",
+    "items": [
+      { "code": "chair_sit_to_stand", "count": 1, "target": 5 },
+      { "code": "wall_push_up", "count": 1, "target": 8 },
+      { "code": "band_seated_row", "count": 1, "target": 12 },
+      { "code": "band_single_arm_curl", "count": 1, "target": 12 },
+      { "code": "standing_calf_raise", "count": 1, "target": 10 }
+    ]
+  }
+]
