@@ -1,6 +1,7 @@
 {
   "pages": [
     { "path": "pages/index/index", "style": { "navigationBarTitleText": "Stronger" } },
+    { "path": "pages/workout/index", "style": { "navigationBarTitleText": "训练" } },
     { "path": "pages/themes/index", "style": { "navigationBarTitleText": "主题设置" } }
   ],
   "globalStyle": {

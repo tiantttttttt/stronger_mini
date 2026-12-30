@@ -15,18 +15,11 @@
           <button class="change" @click="openThemes">换主题</button>
         </view>
         <image class="art" :src="art" mode="aspectFit" :aria-label="activeTheme.name" />
-        <button class="primary start" :loading="busy" :disabled="busy" @click="confirmDemo">
-          {{ busy ? '训练记录中' : '开始训练' }} <text v-if="!busy" class="go">→</text>
+        <button class="primary start" :loading="busy" :disabled="busy" @click="start">
+          {{ busy ? '正在读取…' : data.active ? '继续训练' : '开始训练' }} <text v-if="!busy" class="go">→</text>
         </button>
         <view v-if="message" class="notice">{{ message }}</view>
-        <view v-if="summary" class="panel record">
-          <view class="line">
-            <text class="record-name">训练完成</text>
-            <text>{{ duration(summary) }} · {{ summary.completed_set_count }} 组</text>
-          </view>
-          <view>{{ summary.completed_exercise_count }} 个动作 · {{ summary.total_reps }} 次 · 负重训练量 {{ summary.total_volume_kg }} kg</view>
-          <view class="muted">训练 ID：{{ summary.id }}</view>
-        </view>
+        <button v-if="data.active" class="discard muted" :disabled="busy" @click="discard">放弃本次训练</button>
         <view class="panel week">
           <view class="line">
             <text class="heading">本周足迹</text>
@@ -61,6 +54,7 @@
           <view class="heading">{{ activeTheme.name }}</view>
           <view class="muted">我的训练搭档</view>
         </view>
+        <button class="panel line recent" @click="openProfile">身体档案<view class="arrow" /></button>
         <button class="panel line recent" @click="openThemes">
           <text class="recent-label">主题设置</text>
           <text class="muted">{{ activeTheme.style }}</text>
@@ -71,14 +65,14 @@
       <view v-else>
         <view class="title">{{ tab === 'history' ? '训练记录' : '动作库' }}</view>
         <view v-if="!signedIn" class="panel empty">
-          <text>{{ busy ? '正在登录…' : '请登录后查看' }}</text>
+          <button class="change" :disabled="busy" @click="login">{{ busy ? '正在登录…' : '登录后查看' }}</button>
         </view>
         <view v-else-if="listState !== 'ready'" class="panel empty">
           <text>{{ listState === 'loading' ? '正在读取…' : '暂时无法读取，请稍后重试' }}</text>
           <button v-if="listState === 'error'" class="change" @click="tab === 'history' ? loadHistory() : loadExercises()">重试</button>
         </view>
         <view v-else-if="tab === 'history' && data.history.length">
-          <view v-for="item in data.history" :key="item.id" class="panel record">
+          <view v-for="item in data.history" @click="openHistory(item.id)" :key="item.id" class="panel record">
             <view class="line">
               <text class="record-name">{{ shortDate(item.completed_at) }}</text>
               <text>{{ duration(item) }} · {{ item.completed_set_count }} 组</text>
@@ -87,7 +81,7 @@
           </view>
         </view>
         <view v-else-if="tab === 'exercises' && data.exercises.length">
-          <view v-for="item in data.exercises" :key="item.id" class="panel line record">
+          <view v-for="item in data.exercises" @click="showDetail(item.id)" :key="item.id" class="panel line record">
             <text class="record-name">{{ item.name_zh }}</text>
             <text class="muted">{{ item.counting_mode === 3 ? item.default_hold_seconds + ' 秒' : (item.counting_mode === 2 ? '每侧 ' : '') + item.default_reps + ' 次' }}</text>
           </view>
@@ -114,10 +108,11 @@
 import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
-  updateWorkout, developmentLogin, getWorkoutStat, createWorkout, getWorkoutStatistics,
+  updateWorkout, developmentLogin, wechatLogin, getWorkoutStatistics,
   getProfile, hasSession, listExercises, listWorkouts, WorkoutStatus, type Exercise, type WorkoutStat, type WorkoutDayStat,
 } from '../../api'
 import { weekDates, workoutCalendar } from '../../workoutDate'
+import { showDetail } from '../workout/catalog'
 import { activeTheme } from '../../themes'
 import { navigationStyle } from '../../navigation'
 
@@ -137,7 +132,7 @@ const signedIn = computed(hasSession)
 type LoadState = 'ready' | 'loading' | 'error'
 function emptyDashboard() {
   return {
-    summary: undefined as WorkoutStat | undefined,
+    active: '',
     history: [] as WorkoutStat[], historyState: 'ready' as LoadState,
     exercises: [] as Exercise[], exerciseState: 'ready' as LoadState,
     daily: [] as WorkoutDayStat[], statsState: 'ready' as LoadState,
@@ -145,7 +140,6 @@ function emptyDashboard() {
   }
 }
 const data = ref(emptyDashboard())
-const summary = computed(() => data.value.summary)
 const latest = computed(() => data.value.history[0])
 const listState = computed(() => tab.value === 'history' ? data.value.historyState : data.value.exerciseState)
 
@@ -236,47 +230,92 @@ async function loadStatistics() {
   }
 }
 
-onShow(() => {
-  now.value = new Date()
-})
-
-function confirmDemo() {
-  if (busy.value) return
-  uni.showModal({
-    title: '空训练演示',
-    content: '将切换到开发账号，创建并立即完成一次空训练。',
-    confirmText: '开始演示',
-    success: result => { if (result.confirm) runEmptyWorkoutFlow() },
-  })
+async function checkActive() {
+  const page = data.value
+  const list = await listWorkouts({ status: WorkoutStatus.Active, limit: 1 })
+  page.active = list.items[0]?.id || ''
 }
 
-async function runEmptyWorkoutFlow() {
-  if (busy.value) return
-  busy.value = true
+function refresh() {
+  if (!signedIn.value) return
+  loadHistory()
+  loadStatistics()
+  if (tab.value === 'exercises') loadExercises()
+  checkActive().catch(() => { message.value = '训练状态读取失败，点击训练按钮重试' })
+}
+
+onShow(() => {
+  now.value = new Date()
   message.value = ''
+  refresh()
+})
+
+async function login() {
+  if (signedIn.value) return true
+  if (busy.value) return false
+  busy.value = true
   try {
-    await developmentLogin()
-    const page = data.value
-    if (tab.value === 'exercises') loadExercises()
-    const workout = await createWorkout()
-    await updateWorkout(workout.id, { status: WorkoutStatus.Completed })
-    now.value = new Date()
-    loadHistory()
-    loadStatistics()
-    try {
-      page.summary = await getWorkoutStat(workout.id)
-    } catch {
-      message.value = signedIn.value ? '训练已完成，暂时无法读取总结' : '请重新登录'
+    if (import.meta.env.DEV) {
+      const result = await uni.showModal({ title: '本地联调', content: '使用开发账号登录？', confirmText: '开发登录' })
+      if (!result.confirm) return false
+      await developmentLogin()
+    } else {
+      await wechatLogin()
     }
+    refresh()
+    return true
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '请求失败，请稍后重试'
+    uni.showToast({ title: error instanceof Error ? error.message : '登录失败', icon: 'none' })
+    return false
   } finally {
     busy.value = false
   }
 }
 
-loadHistory()
-loadStatistics()
+async function start() {
+  if (busy.value || !await login()) return
+  busy.value = true
+  message.value = ''
+  try {
+    const known = data.value.active
+    await checkActive()
+    if (data.value.active && known !== data.value.active) {
+      message.value = '发现进行中的训练，请继续或放弃'
+      return
+    }
+    uni.navigateTo({ url: '/pages/workout/index?id=' + data.value.active })
+  } catch {
+    message.value = '无法读取当前训练，请重试'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function discard() {
+  const id = data.value.active
+  if (!id || busy.value) return
+  busy.value = true
+  try {
+    const { confirm } = await uni.showModal({ title: '放弃本次训练？', content: '已记录的组次将不计入训练历史。', confirmText: '放弃' })
+    if (confirm) {
+      await updateWorkout(id, { status: WorkoutStatus.Discarded })
+      data.value.active = ''
+    }
+  } catch {
+    message.value = '放弃失败，请重试'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function openProfile() {
+  if (await login()) uni.navigateTo({ url: '/pages/workout/index?profile=1' })
+}
+
+function openHistory(id: string) {
+  uni.navigateTo({ url: '/pages/workout/index?id=' + id })
+}
+
 </script>
 
 <style>
@@ -298,6 +337,7 @@ loadStatistics()
   background: var(--soft);
   border: var(--border);
 }
+.dashboard .discard { margin: 10rpx auto 0; padding: 12rpx 20rpx; }
 .dashboard .start { margin: 24rpx 0 0; }
 .start .go { font-size: 49rpx; line-height: 1; }
 .notice { text-align: center; color: var(--muted); margin-top: 18rpx; font-size: 26rpx; }
