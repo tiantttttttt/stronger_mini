@@ -36,3 +36,15 @@ test('缺少 Intl 的运行环境仍可显示北京时间和 UTC', () => {
   assert.equal(fallback.workoutCalendar('Asia/Shanghai')(time), '2026-12-28')
   assert.equal(fallback.workoutCalendar('UTC')(time), '2026-12-27')
 })
+
+test('月历按周一对齐，保留闰日和第六行', () => {
+  const leap = calendar.monthDates('2024-02-05')
+  assert.equal(leap.offset, 3)
+  assert.equal(leap.days.at(-1), '2024-02-29')
+  const august = calendar.monthDates('2026-08-31')
+  assert.equal(august.offset, 5)
+  assert.equal(august.days[30], '2026-08-31')
+  assert.equal(calendar.monthDates('2027-02-11').offset, 0)
+  assert.equal(calendar.monthDates('2027-02-11').days.length, 28)
+  assert.equal(calendar.monthDates('2026-12-30').days.length, 31)
+})

@@ -23,8 +23,8 @@
         <view class="panel week">
           <view class="line">
             <text class="heading">本周足迹</text>
-            <button v-if="data.statsState === 'error'" class="change" @click="loadStatistics">统计读取失败，重试</button>
-            <text v-else-if="data.statsState === 'loading'" class="muted">正在读取…</text>
+            <button v-if="data.weekStats.state === 'error'" class="change" @click="loadStatistics">统计读取失败，重试</button>
+            <text v-else-if="data.weekStats.state === 'loading'" class="muted">正在读取…</text>
             <text v-else class="week-total">{{ weeklyCount }} 次训练 · {{ weeklyMinutes }} 分钟</text>
           </view>
           <view class="line days">
@@ -34,7 +34,7 @@
             </view>
           </view>
         </view>
-        <button class="line panel recent" @click="switchTab('history')">
+        <button class="line panel recent" @click="latest ? openHistory(latest.id) : switchTab('history')">
           <image src="/static/icons/exercises.svg" class="bell" />
           <view class="recent-label">
             <view>最近一次</view>
@@ -62,25 +62,21 @@
         </button>
       </view>
 
+      <TrainingRecords v-else-if="tab === 'history' && signedIn" id="records"
+        :today="today" :items="records" :total="data.historyTotal" :lift="lift"
+        :state="data.historyState" :week-stats="data.weekStats"
+        @retry-stats="loadStatistics" @more="loadHistory(data.historyPage + 1)" @retry="loadHistory(data.retryPage)" @open="openHistory" />
+
       <view v-else>
         <view class="title">{{ tab === 'history' ? '训练记录' : '动作库' }}</view>
         <view v-if="!signedIn" class="panel empty">
           <button class="change" :disabled="busy" @click="login">{{ busy ? '正在登录…' : '登录后查看' }}</button>
         </view>
-        <view v-else-if="listState !== 'ready'" class="panel empty">
-          <text>{{ listState === 'loading' ? '正在读取…' : '暂时无法读取，请稍后重试' }}</text>
-          <button v-if="listState === 'error'" class="change" @click="tab === 'history' ? loadHistory() : loadExercises()">重试</button>
+        <view v-else-if="data.exerciseState !== 'ready'" class="panel empty">
+          <text>{{ data.exerciseState === 'loading' ? '正在读取…' : '暂时无法读取，请稍后重试' }}</text>
+          <button v-if="data.exerciseState === 'error'" class="change" @click="loadExercises()">重试</button>
         </view>
-        <view v-else-if="tab === 'history' && data.history.length">
-          <view v-for="item in data.history" @click="openHistory(item.id)" :key="item.id" class="panel record">
-            <view class="line">
-              <text class="record-name">{{ shortDate(item.completed_at) }}</text>
-              <text>{{ duration(item) }} · {{ item.completed_set_count }} 组</text>
-            </view>
-            <view class="muted">{{ item.completed_exercise_count }} 个动作 · {{ item.total_reps }} 次 · 负重训练量 {{ item.total_volume_kg }} kg</view>
-          </view>
-        </view>
-        <view v-else-if="tab === 'exercises' && data.exercises.length">
+        <view v-else-if="data.exercises.length">
           <view v-for="item in data.exercises" @click="showDetail(item.id)" :key="item.id" class="panel line record">
             <text class="record-name">{{ item.name_zh }}</text>
             <text class="muted">{{ item.counting_mode === 3 ? item.default_hold_seconds + ' 秒' : (item.counting_mode === 2 ? '每侧 ' : '') + item.default_reps + ' 次' }}</text>
@@ -88,8 +84,8 @@
         </view>
         <view v-else class="panel empty">
           <image :src="lift" mode="aspectFit" />
-          <view class="heading">{{ tab === 'history' ? '暂无训练记录' : '暂无可用动作' }}</view>
-          <text class="muted">{{ tab === 'history' ? '完成训练后，在这里回顾每一次进步' : '这里只展示已审核并启用的动作' }}</text>
+          <view class="heading">暂无可用动作</view>
+          <text class="muted">这里只展示已审核并启用的动作</text>
         </view>
       </view>
     </view>
@@ -109,12 +105,13 @@ import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
   updateWorkout, developmentLogin, wechatLogin, getWorkoutStatistics,
-  getProfile, hasSession, listExercises, listWorkouts, WorkoutStatus, type Exercise, type WorkoutStat, type WorkoutDayStat,
+  getProfile, hasSession, listExercises, listWorkouts, WorkoutStatus, type Exercise, type WorkoutStat, type WorkoutStatistics,
 } from '../../api'
 import { weekDates, workoutCalendar } from '../../workoutDate'
 import { showDetail } from '../workout/catalog'
 import { activeTheme } from '../../themes'
 import { navigationStyle } from '../../navigation'
+import TrainingRecords from './TrainingRecords.vue'
 
 const bar = navigationStyle()
 const tabs = [
@@ -133,15 +130,21 @@ type LoadState = 'ready' | 'loading' | 'error'
 function emptyDashboard() {
   return {
     active: '',
-    history: [] as WorkoutStat[], historyState: 'ready' as LoadState,
+    history: [] as WorkoutStat[], historyPage: 0, historyTotal: 0, retryPage: 1,
+    historyState: 'ready' as LoadState,
     exercises: [] as Exercise[], exerciseState: 'ready' as LoadState,
-    daily: [] as WorkoutDayStat[], statsState: 'ready' as LoadState,
+    weekStats: { result: null as WorkoutStatistics | null, state: 'ready' as LoadState },
     calendar: undefined as ReturnType<typeof workoutCalendar> | undefined,
   }
 }
 const data = ref(emptyDashboard())
 const latest = computed(() => data.value.history[0])
-const listState = computed(() => tab.value === 'history' ? data.value.historyState : data.value.exerciseState)
+const today = computed(() => data.value.calendar?.(now.value) ?? '')
+const records = computed(() => data.value.history.map(item => ({
+  id: item.id, date: item.completed_at ? data.value.calendar?.(new Date(item.completed_at)) ?? '' : '',
+  duration: duration(item), sets: item.completed_set_count, exercises: item.completed_exercise_count,
+  reps: item.total_reps, volume: item.total_volume_kg,
+})))
 
 // 每个请求只写入发起时的页面数据，切换账号后旧请求不会覆盖新状态。
 watch(signedIn, loggedIn => {
@@ -159,7 +162,7 @@ const defaultCalendar = workoutCalendar('Asia/Shanghai')
 const week = computed(() => {
   const calendar = data.value.calendar ?? defaultCalendar
   return weekDates(calendar(now.value)).map(day => {
-    const stats = data.value.daily.find(item => item.date === day.date)
+    const stats = data.value.weekStats.result?.daily.find(item => item.date === day.date)
     return { ...day, done: !!stats?.workout_count, stats }
   })
 })
@@ -168,7 +171,7 @@ const weeklyMinutes = computed(() => Math.round(week.value.reduce((sum, day) => 
 
 function shortDate(value?: string) {
   if (!value) return ''
-  if (!data.value.calendar) return data.value.statsState === 'loading' ? '日期加载中…' : '日期暂不可用'
+  if (!data.value.calendar) return data.value.weekStats.state === 'loading' ? '日期加载中…' : '日期暂不可用'
   const [, month, day] = data.value.calendar(new Date(value)).split('-')
   return Number(month) + '月' + Number(day) + '日'
 }
@@ -201,32 +204,52 @@ async function loadExercises() {
   }
 }
 
-async function loadHistory() {
+async function loadHistory(number = 1) {
   const page = data.value
   if (page.historyState === 'loading' || !signedIn.value) return
   page.historyState = 'loading'
   try {
-    page.history = (await listWorkouts({ status: WorkoutStatus.Completed })).items
+    let result = await listWorkouts({ status: WorkoutStatus.Completed, page: number })
+    if (page !== data.value) return
+    // 翻页期间新增训练会使后续页整体错位，从第一页重新读取。
+    const reset = number > 1 && result.total !== page.historyTotal
+    if (reset) {
+      number = 1
+      loadStatistics()
+      result = await listWorkouts({ status: WorkoutStatus.Completed, page: number })
+      if (page !== data.value) return
+    }
+    // 已完成记录被冻结，详情返回时首条和总数都没变就保留已翻过的页。
+    if (number > 1 || result.total !== page.historyTotal || result.items[0]?.id !== page.history[0]?.id) {
+      page.history = number > 1 ? page.history.concat(result.items) : result.items
+      page.historyTotal = result.total
+      page.historyPage = result.page
+    }
     page.historyState = 'ready'
+    if (reset && tab.value === 'history') uni.pageScrollTo({ scrollTop: 0, duration: 0 })
   } catch {
+    page.retryPage = number
     page.historyState = 'error'
   }
 }
 
 async function loadStatistics() {
   const page = data.value
-  if (page.statsState === 'loading' || !signedIn.value) return
-  page.statsState = 'loading'
+  if (!signedIn.value) return
+  // 刷新时替换统计对象，较早发出的请求只会写入旧对象。
+  page.weekStats = { state: 'loading', result: page.weekStats.result }
+  const stats = page.weekStats
   try {
     if (!page.calendar) {
       const profile = await getProfile()
-      if (page !== data.value) return
+      if (page !== data.value || stats !== page.weekStats) return
       page.calendar = workoutCalendar(profile.timezone || 'Asia/Shanghai')
     }
-    page.daily = (await getWorkoutStatistics('7d')).daily
-    page.statsState = 'ready'
+    stats.result = await getWorkoutStatistics('7d')
+    stats.state = 'ready'
   } catch {
-    page.statsState = 'error'
+    stats.result = null
+    stats.state = 'error'
   }
 }
 

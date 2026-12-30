@@ -24,3 +24,13 @@ export function weekDates(today: string) {
     return { date: key, label, today: key === today }
   })
 }
+
+// 周一为第一列，月初的空位不显示相邻月份的日期。
+export function monthDates(today: string) {
+  const month = today.slice(0, 7)
+  const first = new Date(month + '-01T00:00:00Z')
+  const offset = (first.getUTCDay() + 6) % 7
+  first.setUTCMonth(first.getUTCMonth() + 1, 0)
+  const days = Array.from({ length: first.getUTCDate() }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
+  return { offset, days }
+}
