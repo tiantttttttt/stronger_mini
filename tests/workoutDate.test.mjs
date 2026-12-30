@@ -48,3 +48,10 @@ test('月历按周一对齐，保留闰日和第六行', () => {
   assert.equal(calendar.monthDates('2027-02-11').days.length, 28)
   assert.equal(calendar.monthDates('2026-12-30').days.length, 31)
 })
+
+test('趋势包括当天，跨年按日连续排列', () => {
+  const week = calendar.trendDates('2027-01-02', 7)
+  assert.equal(week[0], '2026-12-27')
+  assert.equal(week[6], '2027-01-02')
+  assert.equal(calendar.trendDates('2024-03-29', 30)[0], '2024-02-29')
+})

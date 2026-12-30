@@ -1,7 +1,9 @@
 <template>
   <view class="records">
     <button v-if="mode !== 'month'" class="return" @click="show('month')">‹　训练记录</button>
-    <view v-if="mode === 'all'">
+    <TrainingTrend v-if="mode === 'trend'" id="trend" :today="today" :total="total"
+      :week-stats="weekStats" @retry="emit('retryStats')" />
+    <view v-else-if="mode === 'all'">
       <view class="line">
         <text class="title">全部记录</text>
         <text v-if="state === 'ready'" class="muted">共 {{ total }} 场</text>
@@ -19,6 +21,9 @@
     <view v-else>
       <view class="line">
         <text class="title">{{ today ? month + ' 月' : '训练记录' }}</text>
+        <button v-if="today" class="change trend-link" @click="show('trend')">
+          <image src="/static/icons/trend.svg" />趋势
+        </button>
       </view>
       <view v-if="!today && weekStats.state === 'error'" class="hint">
         <button class="change" @click="emit('retryStats')">日期读取失败，重试</button>
@@ -48,7 +53,7 @@
       </template>
       <button class="older" @click="show('all')">全部训练记录　›</button>
     </view>
-    <view v-if="state !== 'ready'" class="hint">
+    <view v-if="mode !== 'trend' && state !== 'ready'" class="hint">
       <button v-if="state === 'error'" class="change" @click="emit('retry')">记录读取失败，重试</button>
       <text v-else class="muted">正在读取…</text>
     </view>
@@ -59,6 +64,7 @@
 import { computed, ref, watch } from 'vue'
 import type { WorkoutStatistics } from '../../api'
 import { monthDates } from '../../workoutDate'
+import TrainingTrend from './TrainingTrend.vue'
 
 const props = defineProps<{
   today: string; lift: string; total: number; state: 'ready' | 'loading' | 'error'
@@ -70,7 +76,7 @@ const emit = defineEmits<{
   (event: 'retry' | 'more' | 'retryStats'): void
 }>()
 
-const mode = ref<'month' | 'all'>('month')
+const mode = ref<'month' | 'trend' | 'all'>('month')
 const weekdays = Array.from('一二三四五六日')
 const month = computed(() => Number(props.today.slice(5, 7)))
 const grid = computed(() => monthDates(props.today))
@@ -97,6 +103,8 @@ function show(next: typeof mode.value) {
 .records .older { margin: 0 auto; }
 .records .record { margin-top: 22rpx; text-align: left; }
 .records .hint { text-align: center; margin: 36rpx auto; }
+.records .trend-link { display: flex; align-items: center; gap: 12rpx; padding: 14rpx 26rpx; }
+.trend-link image { width: 32rpx; height: 32rpx; }
 .records .calendar {
   display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center;
   row-gap: 12rpx; padding: 22rpx 14rpx 26rpx; margin-top: 28rpx; background: #fffef9;

@@ -34,3 +34,8 @@ export function monthDates(today: string) {
   const days = Array.from({ length: first.getUTCDate() }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
   return { offset, days }
 }
+
+export function trendDates(today: string, count: number) {
+  const end = Date.parse(today + 'T00:00:00Z')
+  return Array.from({ length: count }, (_, i) => new Date(end - (count - 1 - i) * 86400000).toISOString().slice(0, 10))
+}
