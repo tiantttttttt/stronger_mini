@@ -180,3 +180,22 @@ test('训练操作错误保留专用业务码且不会重放网络失败的写�
   await assert.rejects(failed.updateWorkoutSet('set', { status: 3, actual_reps: 12, weight_kg: '0' }), /network unavailable/)
   assert.equal(calls, 1)
 })
+
+test('完整计划只发送一次，历史平均值按当前场次查询', async () => {
+  const calls = []
+  const api = loadAPI(options => {
+    calls.push(options)
+    options.success({ statusCode: 200, data: calls.length === 1
+      ? { user_id: 'u', access_token: 'test', refresh_token: 'refresh', token_type: 'Bearer', expires_in: 3600, refresh_expires_in: 2592000 }
+      : { exercises: [] } })
+  })
+  await api.developmentLogin()
+  const exercises = [{ exercise_id: 'curl', set_count: 3, weight_kg: '5', target_reps: 10 }]
+  await api.createWorkout(exercises)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].method, 'POST')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1].data)), { exercises })
+  await api.getWorkoutAverages('current')
+  assert.ok(calls[2].url.endsWith('/workout-averages'))
+  assert.equal(calls[2].data.workout_id, 'current')
+})

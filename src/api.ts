@@ -99,7 +99,21 @@ export interface WorkoutList extends PageMeta {
   items: WorkoutStat[]
 }
 
+export interface ExerciseAverage {
+  exercise_id: string
+  average: number
+  volume: number
+  reps: number
+  hold: number
+}
+
+export interface WorkoutAverages {
+  exercises: ExerciseAverage[]
+  plan: { count: number; volume: number; reps: number; hold: number; total: number | null } | null
+}
+
 export interface WorkoutDetail extends WorkoutStat {
+  server_time: string
   exercises: WorkoutExercise[]
 }
 
@@ -133,6 +147,7 @@ export interface WorkoutSet {
   started_at: string | null
   ended_at: string | null
   actual_duration_seconds: number | null
+  rest_before_seconds: number | null
   client_request_id: string
 }
 
@@ -147,10 +162,12 @@ type ActualValue = { actual_reps: number; actual_hold_seconds?: never } |
 
 // 仅携带请求 ID 可重试已有创建；实际新增仍由服务端校验目标和重量。
 export type CreateWorkoutSet = { client_request_id: string } & Partial<TargetValue & { weight_kg: string }>
+export type PlannedExercise = { exercise_id: string; set_count: number; weight_kg: string } & TargetValue
 export type UpdateWorkoutSet =
   ({ status: typeof WorkoutSetStatus.Pending; weight_kg: string } & TargetValue) |
-  { status: typeof WorkoutSetStatus.Running } |
-  ({ status: typeof WorkoutSetStatus.Completed; weight_kg: string; rpe?: string | null } & ActualValue) |
+  { status: typeof WorkoutSetStatus.Running; rest_before_seconds?: number } |
+  ({ status: typeof WorkoutSetStatus.Completed; weight_kg: string; actual_duration_seconds?: number; rpe?: string | null } & ActualValue) |
+  { status: typeof WorkoutSetStatus.Completed; correct_result: true; weight_kg: string; actual_reps: number } |
   { status: typeof WorkoutSetStatus.Cancelled }
 
 export interface WorkoutDayStat {
@@ -492,8 +509,14 @@ export function updateProfile(data: UpdateProfile): Promise<Profile> {
   return request({ url: '/profile', method: 'PUT', data })
 }
 
-export function createWorkout(): Promise<WorkoutRecord> {
-  return request({ url: '/workouts', method: 'POST' })
+export function createWorkout(): Promise<WorkoutRecord>
+export function createWorkout(exercises: PlannedExercise[]): Promise<WorkoutDetail>
+export function createWorkout(exercises?: PlannedExercise[]): Promise<WorkoutRecord> {
+  return request({ url: '/workouts', method: 'POST', data: exercises ? { exercises } : undefined })
+}
+
+export function getWorkoutAverages(workoutID?: string): Promise<WorkoutAverages> {
+  return request({ url: '/workout-averages', method: 'GET', data: workoutID ? { workout_id: workoutID } : {} })
 }
 
 export function updateWorkout(workoutID: string, data: UpdateWorkout): Promise<WorkoutRecord> {
@@ -514,6 +537,10 @@ export function getWorkout(workoutID: string): Promise<WorkoutDetail> {
 
 export function createWorkoutExercises(workoutID: string, exerciseIDs: string[]): Promise<{ items: WorkoutExercise[] }> {
   return request({ url: `/workouts/${encodeURIComponent(workoutID)}/exercises`, method: 'POST', data: { exercise_ids: exerciseIDs } })
+}
+
+export function fillEmptyWorkout(workoutID: string, exercises: PlannedExercise[]): Promise<{ items: WorkoutExercise[] }> {
+  return request({ url: `/workouts/${encodeURIComponent(workoutID)}/exercises`, method: 'POST', data: { exercises } })
 }
 
 export function updateWorkoutExerciseOrder(workoutID: string, workoutExerciseIDs: string[]): Promise<{ items: WorkoutExercise[] }> {
