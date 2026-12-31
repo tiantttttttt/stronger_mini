@@ -14,7 +14,7 @@
         <view class="line">
           <image class="thumb" :src="moveIcon(item.code)" mode="aspectFit" />
           <button class="grow target" :disabled="busy" @click="emit('edit', index)">{{ item.name_zh }}
-            <view class="muted">{{ amount(item.counting_mode, item.target, item.weight, item.equipment === 2) }} ›</view>
+            <view class="muted">{{ amount(item.counting_mode, item.target, item.weight, item.code) }} ›</view>
           </button>
           <view class="line steps">
             <button class="minus" :disabled="busy || item.count <= 1" @click="emit('count', index, item.count - 1)">−</button>

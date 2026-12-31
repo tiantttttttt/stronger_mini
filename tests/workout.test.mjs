@@ -87,3 +87,15 @@ test('本机无同组记录时按服务端时间差恢复计时和休息', () =>
   const rest = workout.restoreTiming(row, new Date(45000).toISOString(), undefined, 90000)
   assert.equal(workout.elapsed(rest.end, 90000), 5)
 })
+
+test('固定器械按总配重记录，罗马椅仅计算额外负重，哑铃保留单只口径', () => {
+  const row = { ...curls, exercise_code_snapshot: 'machine_seated_row', external_load_multiplier_snapshot: 1,
+    sets: [{ ...set(0, 20), weight_kg: '30.00', actual_reps: 10 }] }
+  assert.equal(workout.weightLabel(row.exercise_code_snapshot, '0'), '总配重')
+  assert.equal(workout.result(row, row.sets[0]), '总配重 30 kg × 10 次')
+  assert.equal(workout.completed([row])[0].volume, 300)
+  assert.equal(workout.amount(1, 10, '0', 'machine_back_extension'), '自重 × 10 次')
+  assert.equal(workout.amount(1, 10, '5', 'machine_back_extension'), '额外负重 5 kg × 10 次')
+  assert.equal(workout.amount(1, 10, '5', 'dumbbell_curl'), '单只 5 kg × 10 次')
+  assert.equal(workout.amount(1, 10, '0', 'band_seated_row'), '10 次')
+})

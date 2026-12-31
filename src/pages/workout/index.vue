@@ -89,7 +89,7 @@
         <view class="sheet">
           <view class="heading">{{ editor.name }}</view>
           <view v-if="editor.set" class="muted note">已记录用时 {{ editor.set.actual_duration_seconds == null ? '—' : clock(editor.set.actual_duration_seconds) }}</view>
-          <view v-if="editor.loaded" class="line field">单只重量（kg）<input v-model="editor.weight" type="digit" class="weight" /></view>
+          <view v-if="editor.weightLabel" class="line field">{{ editor.weightLabel }}（kg）<input v-model="editor.weight" type="digit" class="weight" /></view>
           <view class="line field">{{ editor.mode === 3 ? '目标秒数' : editor.mode === 2 ? '每侧次数' : editor.set ? '完成次数' : '目标次数' }}
             <view class="line steps">
               <button @click="editor.value = String(Math.max(1, Number(editor.value) - 1))">−</button>
@@ -114,7 +114,7 @@ import {
 } from '../../api'
 import { activeTheme } from '../../themes'
 import { navigationStyle } from '../../navigation'
-import { activeSets, amount, clock, completed, elapsed, moveIcon, result, plannedExercises, restoreTiming, type SetTiming, type PlanItem } from '../../workout'
+import { activeSets, amount, clock, completed, elapsed, moveIcon, result, weightLabel, plannedExercises, restoreTiming, type SetTiming, type PlanItem } from '../../workout'
 import type { Preset } from './catalog'
 import ExercisePicker from './ExercisePicker.vue'
 import ProfileForm from './ProfileForm.vue'
@@ -171,7 +171,7 @@ const heroImage = computed(() => {
 })
 const targetLabel = computed(() => {
   const row = current.value
-  return row ? amount(row.ex.counting_mode_snapshot, row.set.target_hold_seconds ?? row.set.target_reps ?? 0, row.set.weight_kg) : ''
+  return row ? amount(row.ex.counting_mode_snapshot, row.set.target_hold_seconds ?? row.set.target_reps ?? 0, row.set.weight_kg, row.ex.exercise_code_snapshot) : ''
 })
 const queue = computed(() => exercises.value.map(ex => ({
   id: ex.id, name: ex.exercise_name_zh_snapshot, done: ex.sets.filter(s => s.status === SetStatus.Completed).length,
@@ -454,11 +454,11 @@ function submit() {
 }
 
 const editor = ref<{
-  name: string; value: string; mode: number; weight: string; loaded: boolean; item?: PlanItem; set?: WorkoutSet
+  name: string; value: string; mode: number; weight: string; weightLabel: string; item?: PlanItem; set?: WorkoutSet
 }>()
 
 function editPlan(item: PlanItem) {
-  editor.value = { name: item.name_zh, mode: item.counting_mode, loaded: item.equipment === 2,
+  editor.value = { name: item.name_zh, mode: item.counting_mode, weightLabel: weightLabel(item.code, item.weight),
     value: String(item.target), weight: item.weight, item }
 }
 
@@ -466,7 +466,7 @@ function editSet(ex: WorkoutExercise, set: WorkoutSet) {
   editor.value = {
     name: ex.exercise_name_zh_snapshot + ' · 第 ' + (ex.sets.filter(s => s.status !== SetStatus.Cancelled).findIndex(s => s.id === set.id) + 1) + ' 组',
     mode: ex.counting_mode_snapshot, value: String(set.actual_reps), weight: String(Number(set.weight_kg)),
-    loaded: Number(set.weight_kg) > 0 || ex.exercise_code_snapshot.includes('dumbbell'), set,
+    weightLabel: weightLabel(ex.exercise_code_snapshot, set.weight_kg), set,
   }
 }
 

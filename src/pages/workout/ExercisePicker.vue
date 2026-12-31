@@ -56,7 +56,7 @@ const props = defineProps<{ items: Exercise[]; selected: string[]; extra: boolea
 const emit = defineEmits<{ (event: 'select', ids: string[], preset?: Preset): void }>()
 const presets = computed(() => availablePresets(props.items))
 const parts = ['全部部位', '肩部', '背部', '手臂', '胸部', '核心', '臀部', '大腿', '小腿', '足弓']
-const tools = ['全部器械', '徒手', '哑铃', '弹力带']
+const tools = ['全部器械', '徒手', '哑铃', '弹力带', '固定器械']
 const search = ref('')
 const part = ref(0)
 const tool = ref(0)

@@ -33,13 +33,25 @@ export function duration(seconds: number) {
     (seconds % 60 || !seconds ? seconds % 60 + '秒' : '')
 }
 
-export function amount(mode: number, n: number, weight: string, showWeight = false) {
+// 训练快照保留动作编码，按同一规则展示计划和已完成组的重量。
+export function weightLabel(code: string, weight: string) {
+  if (code === 'machine_back_extension') return '额外负重'
+  if (code.startsWith('machine_')) return '总配重'
+  if (code.includes('dumbbell')) return '单只重量'
+  return Number(weight) ? '负重' : ''
+}
+
+export function amount(mode: number, n: number, weight: string, code = '') {
   if (mode === 3) return n + ' 秒'
-  return (showWeight || Number(weight) ? '单只 ' + Number(weight) + ' kg × ' : '') + (mode === 2 ? '每侧 ' : '') + n + ' 次'
+  const label = weightLabel(code, weight)
+  const reps = (mode === 2 ? '每侧 ' : '') + n + ' 次'
+  if (!label) return reps
+  if (code === 'machine_back_extension' && !Number(weight)) return '自重 × ' + reps
+  return label.replace('单只重量', '单只') + ' ' + Number(weight) + ' kg × ' + reps
 }
 
 export function result(ex: WorkoutExercise, s: WorkoutSet) {
-  return amount(ex.counting_mode_snapshot, s.actual_hold_seconds ?? s.actual_reps ?? 0, s.weight_kg)
+  return amount(ex.counting_mode_snapshot, s.actual_hold_seconds ?? s.actual_reps ?? 0, s.weight_kg, ex.exercise_code_snapshot)
 }
 
 export function activeSets(exercises: WorkoutExercise[]) {
